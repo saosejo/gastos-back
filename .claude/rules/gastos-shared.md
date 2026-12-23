@@ -27,7 +27,7 @@ This applies to features, bug fixes, refactors and code review, in both apps. Pa
 
 ## Layout
 
-Two separate git repositories, `gastos-front` and `gastos-back`, sit side by side under a `gastos-workspace` folder.
+Two separate git repositories, `gastos-front` and `gastos-back`, sit side by side in one local folder, which is not under version control.
 
 A session may have only one of them (for example, from a phone). The repo you are in is then the project root: ignore paths into the other one, and say when a task needs changes there.
 
@@ -40,7 +40,7 @@ Run git commands inside the relevant folder. A change that spans both apps needs
 
 ## Shared agent files
 
-The master copies of these rules and of `.claude/` live in `gastos-workspace`. Each app holds a copy, with these rules at `.claude/rules/gastos-shared.md`. Never edit the copies: change the master and run `./sync-shared.sh`. If you only have an app repo, tell the user which shared file needs changing.
+The master copies of these rules, each app's `CLAUDE.md` and `.claude/` live in the private `claude-master` repo, under `gastos/`. Never edit the copies: change the master and run `gastos/sync.sh`. If you only have an app repo, tell the user which shared file needs changing.
 
 ## How the apps connect
 
