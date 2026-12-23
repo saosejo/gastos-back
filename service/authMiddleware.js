@@ -1,18 +1,16 @@
-// service/auth/authMiddleware.js
+// service/authMiddleware.js
 require('dotenv').config();
 const jwt = require('jsonwebtoken');
 
-
 // Middleware to verify token
 const authMiddleware = (req, res, next) => {
-  console.log(req.headers);
   const authHeader = req.header('Authorization');
   if (!authHeader) {
     return res.status(401).json({ message: 'No token, authorization denied' });
   }
   const token = authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : authHeader;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
     req.user = decoded.userId;  // Attach user info to the request
     next();
   } catch (err) {
@@ -23,8 +21,8 @@ const authMiddleware = (req, res, next) => {
 // Function to sign a token
 const signToken = (user) => {
   return jwt.sign(
-    { userId: user._id }, 
-    process.env.JWT_SECRET, 
+    { userId: user._id },
+    process.env.JWT_SECRET,
     { expiresIn: '10h' }
   );
 };
