@@ -1,25 +1,33 @@
-// routes/userRoutes.js
+// routes/listRoutes.js
 const express = require('express');
-const bcrypt = require('bcryptjs');
-const List = require('../models/list'); // Import the User model
-const Expense = require('../models/expense'); // Import the User model
+const List = require('../models/list');
+const Expense = require('../models/expense');
 const User = require('../models/user');
 const Recurrence = require('../models/recurrence');
 const Category = require('../models/category');
 const { authMiddleware, signToken }  = require('../service/authMiddleware');
-const moment = require('moment');
-const fetch = require('node-fetch');
-const jwt = require('jsonwebtoken');
+const { isListMember, requireListAccess } = require('../service/listAccess');
+const { signInWithGoogle, GoogleAuthError } = require('../service/googleAuth');
 
 const router = express.Router();
+
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
 
 router.post("/createList", authMiddleware, async (req, res) => {
   try {
     const listReq = req.body;
     const userId = req.user; // Get user ID from middleware
 
-    // 🛠 Handle Recurrence (Create or Use Existing)
-    let recurrenceId = listReq.recurrence;
+    if (!isNonEmptyString(listReq.name)) {
+      return res.status(400).send({ message: 'List name is required' });
+    }
+    const categories = listReq.categories ?? [];
+    if (!Array.isArray(categories) || !categories.every((c) => c && isNonEmptyString(c.name))) {
+      return res.status(400).send({ message: 'Every category needs a name' });
+    }
+
+    // Always create a new recurrence. An ID sent by the client is ignored.
+    let recurrenceId;
 
     if (listReq.recurrence && typeof listReq.recurrence === "object") {
       const newRecurrence = new Recurrence({
@@ -34,26 +42,19 @@ router.post("/createList", authMiddleware, async (req, res) => {
       recurrenceId = savedRecurrence._id;
     }
 
-    // 🛠 Handle Categories: Convert Category Objects into Category IDs
+    // Always create new categories. An ID sent by the client is ignored, otherwise
+    // a list could be attached to categories that belong to someone else's list.
     const categoryIds = await Promise.all(
-      listReq.categories.map(async (category) => {
-        if (category._id) {
-          // If category already exists, use its ID
-          return category._id;
-        }
-
-        // If category is new, create it in DB
-        const newCategory = new Category({
+      categories.map(async (category) => {
+        const savedCategory = await new Category({
           name: category.name,
           budget: category.budget || 0,
-        });
-
-        const savedCategory = await newCategory.save();
-        return savedCategory._id; // Return the new category ID
+        }).save();
+        return savedCategory._id;
       })
     );
 
-    // 🛠 Create & Save List
+    // Create & Save List
     const list = new List({
       name: listReq.name,
       budget: listReq.budget,
@@ -74,7 +75,6 @@ router.post("/createList", authMiddleware, async (req, res) => {
 
 router.get('/getlists/:userId', authMiddleware, async (req, res) => {
   const userId = req.user;
-  const { date } = req.query; // Get the date parameter from query string
 
   try {
     // Fetch lists along with recurrence and expenses
@@ -95,20 +95,24 @@ router.get('/getlists/:userId', authMiddleware, async (req, res) => {
       })
       .populate('categories');
 
-    // Remove backend filtering by period/concurrency
     // Always return all expenses for each list
     // The frontend will handle filtering by period if needed
     res.send(lists);
   } catch (error) {
     console.error('Error fetching lists:', error);
-    res.status(500).send({ message: 'Error fetching lists', error });
+    res.status(500).send({ message: 'Error fetching lists' });
   }
 });
 
-router.post('/lists/:listId/share', authMiddleware, async (req, res) => {
+// Only the owner of a list can share it.
+router.post('/lists/:listId/share', authMiddleware, requireListAccess({ ownerOnly: true }), async (req, res) => {
   try {
     const { listId } = req.params;
-    const { userId } = req.body; // `userId` now contains the email
+    const { userId } = req.body; // `userId` contains the email of the user to share with
+
+    if (!isNonEmptyString(userId)) {
+      return res.status(400).send({ error: 'An email is required.' });
+    }
 
     // Find the user by email (passed in `userId`)
     const user = await User.findOne({ email: userId });
@@ -122,10 +126,6 @@ router.post('/lists/:listId/share', authMiddleware, async (req, res) => {
       { $addToSet: { sharedWith: user._id } }, // Avoid duplicates
       { new: true }
     ).populate('sharedWith', 'email name'); // Populate sharedWith with user details for confirmation
-
-    if (!list) {
-      return res.status(404).send({ error: 'List not found.' });
-    }
 
     // Optionally add the list to the user's sharedLists array
     await User.findByIdAndUpdate(
@@ -142,19 +142,20 @@ router.post('/lists/:listId/share', authMiddleware, async (req, res) => {
 });
 
 
-router.post('/expenses', authMiddleware, async (req, res) => {
+router.post('/expenses', authMiddleware, requireListAccess({ listIdFrom: (req) => req.body.listId }), async (req, res) => {
   const expenseReq = req.body;
   const userId = req.user;
 
   try {
-    // Find the list to which the expense belongs
-    const listSearch = await List.findById(expenseReq.listId).populate('categories');
-    if (!listSearch) {
-        return res.status(404).send({ message: 'List not found' });
+    const amount = parseFloat(expenseReq.amount);
+    if (!Number.isFinite(amount)) {
+      return res.status(400).send({ message: 'A valid amount is required' });
     }
 
+    const listSearch = await req.list.populate('categories');
+
     // Find the category ID by matching the category name in the list's categories
-    const category = listSearch.categories.find(cat => cat.name === expenseReq.category.name);
+    const category = listSearch.categories.find(cat => cat.name === expenseReq.category?.name);
     if (!category) {
         return res.status(400).send({ message: 'Category not found in the list' });
     }
@@ -162,7 +163,7 @@ router.post('/expenses', authMiddleware, async (req, res) => {
     // Create the expense with the category ID
     const expense = new Expense({
         description: expenseReq.description,
-        amount: parseFloat(expenseReq.amount),
+        amount,
         date: expenseReq.date ? new Date(expenseReq.date + 'T12:00:00.000Z') : new Date(),
         listId: listSearch._id,
         createdBy: userId,
@@ -182,18 +183,21 @@ router.post('/expenses', authMiddleware, async (req, res) => {
     .populate('createdBy'); // Populate the createdBy field
 
     // Send the populated expense as the response
-    res.status(201).send(populatedExpense);  
+    res.status(201).send(populatedExpense);
   } catch (error) {
     console.error('Error creating expense:', error);
     res.status(500).send({ message: 'Internal server error' });
   }
 });
 
-router.get('/expenses/:listId', authMiddleware, async (req, res) => {
-    const { listId } = req.params;
-    if(listId == null || listId === 'undefined') return res.status(400).send({ message: 'Invalid listId' });
-    const expenses = await Expense.find({ listId });
+router.get('/expenses/:listId', authMiddleware, requireListAccess(), async (req, res) => {
+  try {
+    const expenses = await Expense.find({ listId: req.list._id });
     res.send(expenses);
+  } catch (error) {
+    console.error('Error fetching expenses:', error);
+    res.status(500).send({ message: 'Internal server error' });
+  }
 });
 
 // Delete an expense from a list
@@ -202,18 +206,15 @@ router.delete('/expenses/:expenseId', authMiddleware, async (req, res) => {
     const { expenseId } = req.params;
     const userId = req.user;
 
-    // Find the expense and populate the list to check ownership
+    // Find the expense and populate the list to check access
     const expense = await Expense.findById(expenseId).populate('listId');
-    
+
     if (!expense) {
       return res.status(404).send({ message: 'Expense not found' });
     }
 
-    // Check if the user has permission to delete this expense
-    // User can delete if they created the expense or if they own the list
-    if (expense.createdBy.toString() !== userId && 
-        expense.listId.createdBy.toString() !== userId &&
-        !expense.listId.sharedWith.includes(userId)) {
+    // Only people who can use the list may delete its expenses
+    if (!expense.listId || !isListMember(expense.listId, userId)) {
       return res.status(403).send({ message: 'Access denied' });
     }
 
@@ -241,22 +242,19 @@ router.put('/expenses/:expenseId', authMiddleware, async (req, res) => {
     const userId = req.user;
 
     // Validate input
-    if (!description || !amount || !category || !date) {
+    if (!isNonEmptyString(description) || !amount || !category || !date) {
       return res.status(400).send({ message: 'All fields are required' });
     }
 
-    // Find the expense and populate the list to check ownership
+    // Find the expense and populate the list to check access
     const expense = await Expense.findById(expenseId).populate('listId');
-    
+
     if (!expense) {
       return res.status(404).send({ message: 'Expense not found' });
     }
 
-    // Check if the user has permission to update this expense
-    // User can update if they created the expense or if they own the list
-    if (expense.createdBy.toString() !== userId && 
-        expense.listId.createdBy.toString() !== userId &&
-        !expense.listId.sharedWith.includes(userId)) {
+    // Only people who can use the list may update its expenses
+    if (!expense.listId || !isListMember(expense.listId, userId)) {
       return res.status(403).send({ message: 'Access denied' });
     }
 
@@ -285,39 +283,18 @@ router.put('/expenses/:expenseId', authMiddleware, async (req, res) => {
     res.status(500).send({ message: 'Internal server error' });
   }
 });
- 
-router.put('/lists/:listId/categories', authMiddleware, async (req, res) => {
-    const { listId } = req.params;
-    const { categories } = req.body;
-    const list = await List.findByIdAndUpdate(
-      listId,
-      { categories },
-      { new: true }
-    );
-    res.send(list);
-});
 
 // Add a new category to a specific list
-router.post('/lists/:listId/categories', authMiddleware, async (req, res) => {
+router.post('/lists/:listId/categories', authMiddleware, requireListAccess(), async (req, res) => {
   try {
-    const { listId } = req.params;
     const category = req.body.category;
-    const userId = req.user;
 
     // Validate input
-    if (!category.name) {
-      return res.status(400).send({ message: 'Category name and budget are required' });
+    if (!category || !isNonEmptyString(category.name)) {
+      return res.status(400).send({ message: 'Category name is required' });
     }
 
-    // Verify the list exists and belongs to the user
-    const list = await List.findOne({
-      _id: listId,
-      $or: [{ createdBy: userId }, { sharedWith: userId }]
-    }).populate('categories');
-
-    if (!list) {
-      return res.status(404).send({ message: 'List not found or access denied' });
-    }
+    const list = await req.list.populate('categories');
 
     // Check if category with same name already exists in this list
     const existingCategory = list.categories.find(cat => cat.name === category.name);
@@ -326,9 +303,10 @@ router.post('/lists/:listId/categories', authMiddleware, async (req, res) => {
     }
 
     // Create new category
-    const newCategory = new Category(category);
-
-    const savedCategory = await newCategory.save();
+    const savedCategory = await new Category({
+      name: category.name,
+      budget: category.budget || 0,
+    }).save();
 
     // Add category to list
     list.categories.push(savedCategory._id);
@@ -343,20 +321,10 @@ router.post('/lists/:listId/categories', authMiddleware, async (req, res) => {
 });
 
 // Delete a category from a list
-router.delete('/lists/:listId/categories/:categoryId', authMiddleware, async (req, res) => {
+router.delete('/lists/:listId/categories/:categoryId', authMiddleware, requireListAccess(), async (req, res) => {
   try {
     const { listId, categoryId } = req.params;
-    const userId = req.user;
-
-    // Verify the list exists and belongs to the user
-    const list = await List.findOne({
-      _id: listId,
-      $or: [{ createdBy: userId }, { sharedWith: userId }]
-    });
-
-    if (!list) {
-      return res.status(404).send({ message: 'List not found or access denied' });
-    }
+    const list = req.list;
 
     // Check if category exists in MongoDB (not just in the list)
     const category = await Category.findById(categoryId);
@@ -374,22 +342,22 @@ router.delete('/lists/:listId/categories/:categoryId', authMiddleware, async (re
     await list.save();
 
     // Delete all expenses associated with this category in this list
-    await Expense.deleteMany({ 
+    await Expense.deleteMany({
       listId: list._id,
-      category: categoryId 
+      category: categoryId
     });
 
     // Delete the category itself (only if not used in other lists)
-    const isUsedInOtherLists = await List.exists({ 
-      _id: { $ne: listId }, 
-      categories: categoryId 
+    const isUsedInOtherLists = await List.exists({
+      _id: { $ne: listId },
+      categories: categoryId
     });
 
     if (!isUsedInOtherLists) {
       await Category.findByIdAndDelete(categoryId);
     }
 
-    res.status(200).send({ 
+    res.status(200).send({
       message: 'Category removed from list successfully',
       categoryDeleted: !isUsedInOtherLists
     });
@@ -400,25 +368,15 @@ router.delete('/lists/:listId/categories/:categoryId', authMiddleware, async (re
 });
 
 // Update a category in a list
-router.put('/lists/:listId/categories/:categoryId', authMiddleware, async (req, res) => {
+router.put('/lists/:listId/categories/:categoryId', authMiddleware, requireListAccess(), async (req, res) => {
   try {
-    const { listId, categoryId } = req.params;
+    const { categoryId } = req.params;
     const { name, budget } = req.body;
-    const userId = req.user;
+    const list = req.list;
 
     // Validate input
-    if (!name || budget === undefined) {
+    if (!isNonEmptyString(name) || budget === undefined) {
       return res.status(400).send({ message: 'Category name and budget are required' });
-    }
-
-    // Verify the list exists and belongs to the user
-    const list = await List.findOne({
-      _id: listId,
-      $or: [{ createdBy: userId }, { sharedWith: userId }]
-    });
-
-    if (!list) {
-      return res.status(404).send({ message: 'List not found or access denied' });
     }
 
     // Check if category exists in MongoDB
@@ -433,7 +391,7 @@ router.put('/lists/:listId/categories/:categoryId', authMiddleware, async (req, 
     }
 
     // Check if new name conflicts with existing categories in this list
-    const existingCategory = list.categories.find(cat => 
+    const existingCategory = list.categories.find(cat =>
       cat.toString() !== categoryId && cat.name === name
     );
     if (existingCategory) {
@@ -457,40 +415,21 @@ router.put('/lists/:listId/categories/:categoryId', authMiddleware, async (req, 
 router.post('/auth/google/callback', async (req, res) => {
   const { code, redirect_uri } = req.body;
 
-  // Exchange code for tokens
-  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code,
-      client_id: process.env.GOOGLE_CLIENT_ID,
-      client_secret: process.env.GOOGLE_CLIENT_SECRET,
-      redirect_uri,
-      grant_type: 'authorization_code'
-    })
-  });
-
-  const tokenData = await tokenRes.json();
-  if (!tokenData.access_token) {
-    return res.status(400).json({ message: 'Failed to get access token from Google' });
+  if (!isNonEmptyString(code) || !isNonEmptyString(redirect_uri)) {
+    return res.status(400).json({ message: 'A code and a redirect URI are required' });
   }
 
-  // Get user info
-  const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-    headers: { Authorization: `Bearer ${tokenData.access_token}` }
-  });
-  const profile = await userRes.json();
-
-  // Find or create user in your DB
-  let user = await User.findOne({ email: profile.email });
-  if (!user) {
-    const newUser = new User({ email: profile.email});
-    await newUser.save();
+  try {
+    const user = await signInWithGoogle(code, redirect_uri);
+    const token = signToken(user);
+    res.json({ user, token });
+  } catch (error) {
+    if (error instanceof GoogleAuthError) {
+      return res.status(400).json({ message: error.message });
+    }
+    console.error('Google sign-in failed:', error);
+    res.status(500).json({ message: 'Server error' });
   }
-  // Create JWT Token
-  const token = signToken(user); 
-
-  res.json({ user, token });
 });
 
 module.exports = router;
