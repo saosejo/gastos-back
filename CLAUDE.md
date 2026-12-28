@@ -16,7 +16,7 @@ There is no `start` or lint script. Check syntax with `node --check <file>`.
 
 ## Environment (`.env`)
 
-`MONGO_URI`, `JWT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PORT` (optional).
+`MONGO_URI`, `JWT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PORT` (optional), `ALLOWED_ORIGINS` (optional: extra CORS origins, comma separated).
 
 ## Structure
 
