@@ -3,16 +3,24 @@ const cors = require('cors');
 const userRoutes = require('./routes/userRoutes');
 const listRoutes = require('./routes/listRoutes');
 
-const allowedOrigins = [
+const defaultOrigins = [
   'http://localhost:5173',                // for local dev
   'https://gastos-front-three.vercel.app', // your deployed frontend
 ];
+
+// Extra origins for other deployments (such as QA), comma separated.
+const parseOrigins = (value = '') =>
+  value.split(',').map((origin) => origin.trim().replace(/\/+$/, '')).filter(Boolean);
 
 /**
  * Builds the Express app without connecting to the database or listening,
  * so tests can use it. `isDbConnected` reports the database state for /status.
  */
-function createApp({ isDbConnected = () => false } = {}) {
+function createApp({
+  isDbConnected = () => false,
+  extraOrigins = parseOrigins(process.env.ALLOWED_ORIGINS),
+} = {}) {
+  const allowedOrigins = [...defaultOrigins, ...extraOrigins];
   const app = express();
   app.use(express.json());
 
