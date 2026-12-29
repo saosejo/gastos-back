@@ -113,6 +113,11 @@ describe('POST /api/list/expenses', () => {
       expect(res.status).toBe(201);
     });
 
+    // The non-empty description rule belongs to editing and to accepting a capture only.
+    it('still takes an expense without a description', async () => {
+      expect((await addExpense(ids.owner, { description: undefined })).status).toBe(201);
+    });
+
     it('ignores the creator and category ID sent by the client', async () => {
       await addExpense(ids.member, { createdBy: ids.stranger, category: { _id: 'other-category', name: 'Food' } });
 
