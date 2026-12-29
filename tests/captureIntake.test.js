@@ -241,6 +241,30 @@ describe('capture key authentication', () => {
     expect(stored()).toEqual([]);
   });
 
+  const sendNotGzip = (header) =>
+    request(app).post(URL)
+      .set('Authorization', header)
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'gzip')
+      .send('{"merchant":"SECRET-MERCHANT"}');
+
+  it('answers 400 in JSON to a body that is not the gzip it claims to be', async () => {
+    const key = await issueKey();
+
+    const res = await sendNotGzip(`Bearer ${key}`);
+
+    expect(res.status).toBe(400);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(res.body).toEqual({ message: expect.any(String) });
+    expect(res.text).not.toMatch(/SECRET|incorrect header|node_modules/);
+    expect(logged.join('\n')).not.toContain('SECRET');
+    expect(stored()).toEqual([]);
+  });
+
+  it('answers 401 to such a body with a wrong key', async () => {
+    refused(await sendNotGzip('Bearer gck_unknown'));
+  });
+
   it('does not accept the key from the body or the URL', async () => {
     const key = await issueKey();
 
@@ -357,6 +381,31 @@ describe('amount', () => {
     expect(doc.text).toHaveLength(1000);
     expect(doc.text.startsWith('xxx')).toBe(true);
     expect(doc.text).toContain('EUR 12');
+  });
+
+  // Matching must not take time that grows steeply with the length: a backtracking
+  // pattern needs seconds for this value, and holds up every other request.
+  it('reads a long padded amount quickly and stores the capture', async () => {
+    const padding = ' '.repeat(1500);
+    const key = await issueKey();
+    const started = performance.now();
+
+    const res = await send(key, payment({ amount: `${padding}1${padding}x` }));
+
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(res.status).toBe(201);
+    expect(stored()[0].amount ?? null).toBeNull();
+    expect(stored()[0].text.length).toBeLessThanOrEqual(1000);
+  }, 30000);
+
+  it('does not read a value far longer than an amount, and keeps it in the text', async () => {
+    const amount = '9'.repeat(60);
+
+    const doc = await capture(payment({ amount, text: 'Original notice' }));
+
+    expect(doc.amount ?? null).toBeNull();
+    expect(doc.text).toContain('Original notice');
+    expect(doc.text).toContain(amount);
   });
 
   it('does not store a number too large to be an amount', async () => {

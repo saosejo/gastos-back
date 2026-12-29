@@ -53,6 +53,21 @@ describe('a request whose JSON is broken', () => {
   });
 });
 
+describe('a request whose body is not the gzip it claims to be', () => {
+  it('gets a 400 in JSON', async () => {
+    const res = await request(app).post('/api/users/login')
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'gzip')
+      .send(BROKEN);
+
+    expect(res.status).toBe(400);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(res.body).toEqual({ message: expect.any(String) });
+    expect(res.text).not.toMatch(/SECRET|example\.com|incorrect header|node_modules/);
+    expect(logged.join('\n')).not.toMatch(/SECRET|example\.com/);
+  });
+});
+
 describe('other errors', () => {
   it('are not reported as a bad request', async () => {
     const res = await request(app).get('/status').set('Origin', 'https://not-allowed.example.com');
