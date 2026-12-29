@@ -7,8 +7,9 @@ const Recurrence = require('../models/recurrence');
 const Category = require('../models/category');
 const { authMiddleware, signToken }  = require('../service/authMiddleware');
 const { isListMember, requireListAccess } = require('../service/listAccess');
-const { findCategoryFor, removalMonth, addCategory, updateCategory, removeCategory } = require('../service/categories');
+const { removalMonth, addCategory, updateCategory, removeCategory } = require('../service/categories');
 const { deleteList } = require('../service/listDeletion');
+const { createExpense, updateExpense } = require('../service/expenses');
 const { signInWithGoogle, GoogleAuthError } = require('../service/googleAuth');
 
 const router = express.Router();
@@ -145,49 +146,12 @@ router.post('/lists/:listId/share', authMiddleware, requireListAccess({ ownerOnl
 
 
 router.post('/expenses', authMiddleware, requireListAccess({ listIdFrom: (req) => req.body.listId }), async (req, res) => {
-  const expenseReq = req.body;
-  const userId = req.user;
-
   try {
-    const amount = parseFloat(expenseReq.amount);
-    if (!Number.isFinite(amount)) {
-      return res.status(400).send({ message: 'A valid amount is required' });
+    const result = await createExpense(req.list, req.body, req.user);
+    if (result.status) {
+      return res.status(result.status).send({ message: result.message });
     }
-
-    const listSearch = await req.list.populate('categories');
-
-    const date = expenseReq.date ? new Date(expenseReq.date + 'T12:00:00.000Z') : new Date();
-
-    // Find the category ID by matching the category name in the list's categories
-    const category = findCategoryFor(listSearch.categories, expenseReq.category?.name, date);
-    if (!category) {
-        return res.status(400).send({ message: 'Category not found in the list' });
-    }
-
-    // Create the expense with the category ID
-    const expense = new Expense({
-        description: expenseReq.description,
-        amount,
-        date,
-        listId: listSearch._id,
-        createdBy: userId,
-        category: category._id, // Use the found category ID
-    });
-
-    // Save the expense
-    await expense.save();
-
-    // Add the expense ID to the list's expenses array
-    listSearch.expenses.push(expense._id);
-    await listSearch.save();
-
-    // Populate the category and createdBy fields in the expense document
-    const populatedExpense = await Expense.findById(expense._id)
-    .populate('category') // Populate the category field
-    .populate('createdBy'); // Populate the createdBy field
-
-    // Send the populated expense as the response
-    res.status(201).send(populatedExpense);
+    res.status(201).send(result.expense);
   } catch (error) {
     console.error('Error creating expense:', error);
     res.status(500).send({ message: 'Internal server error' });
@@ -250,39 +214,12 @@ router.put('/expenses/:expenseId', authMiddleware, async (req, res) => {
       return res.status(400).send({ message: 'All fields are required' });
     }
 
-    // Find the expense and populate the list to check access
-    const expense = await Expense.findById(expenseId).populate('listId');
-
-    if (!expense) {
-      return res.status(404).send({ message: 'Expense not found' });
+    const result = await updateExpense(expenseId, req.body, userId);
+    if (result.status) {
+      return res.status(result.status).send({ message: result.message });
     }
 
-    // Only people who can use the list may update its expenses
-    if (!expense.listId || !isListMember(expense.listId, userId)) {
-      return res.status(403).send({ message: 'Access denied' });
-    }
-
-    // Find the category ID by matching the category name in the list's categories
-    const list = await List.findById(expense.listId._id).populate('categories');
-    const expenseDate = new Date(date + 'T12:00:00.000Z');
-    const categoryObj = findCategoryFor(list.categories, category.name, expenseDate);
-    if (!categoryObj) {
-      return res.status(400).send({ message: 'Category not found in the list' });
-    }
-
-    // Update the expense
-    const updatedExpense = await Expense.findByIdAndUpdate(
-      expenseId,
-      {
-        description: description.trim(),
-        amount: parseFloat(amount),
-        category: categoryObj._id,
-        date: expenseDate
-      },
-      { new: true }
-    ).populate('category').populate('createdBy');
-
-    res.status(200).send(updatedExpense);
+    res.status(200).send(result.expense);
   } catch (error) {
     console.error('Error updating expense:', error);
     res.status(500).send({ message: 'Internal server error' });
