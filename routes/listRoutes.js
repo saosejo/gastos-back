@@ -7,7 +7,7 @@ const Recurrence = require('../models/recurrence');
 const Category = require('../models/category');
 const { authMiddleware, signToken }  = require('../service/authMiddleware');
 const { isListMember, requireListAccess } = require('../service/listAccess');
-const { findCategoryFor, removalMonth, addCategory, removeCategory } = require('../service/categories');
+const { findCategoryFor, removalMonth, addCategory, updateCategory, removeCategory } = require('../service/categories');
 const { deleteList } = require('../service/listDeletion');
 const { signInWithGoogle, GoogleAuthError } = require('../service/googleAuth');
 
@@ -337,42 +337,17 @@ router.delete('/lists/:listId', authMiddleware, requireListAccess({ ownerOnly: t
 // Update a category in a list
 router.put('/lists/:listId/categories/:categoryId', authMiddleware, requireListAccess(), async (req, res) => {
   try {
-    const { categoryId } = req.params;
     const { name, budget } = req.body;
-    const list = req.list;
 
-    // Validate input
     if (!isNonEmptyString(name) || budget === undefined) {
       return res.status(400).send({ message: 'Category name and budget are required' });
     }
 
-    // Check if category exists in MongoDB
-    const category = await Category.findById(categoryId);
-    if (!category) {
-      return res.status(404).send({ message: 'Category not found' });
+    const result = await updateCategory(req.list, req.params.categoryId, { name, budget });
+    if (result.status) {
+      return res.status(result.status).send({ message: result.message });
     }
-
-    // Check if category exists in the list's categories array
-    if (!list.categories.includes(categoryId)) {
-      return res.status(400).send({ message: 'Category not associated with this list' });
-    }
-
-    // Check if new name conflicts with existing categories in this list
-    const existingCategory = list.categories.find(cat =>
-      cat.toString() !== categoryId && cat.name === name
-    );
-    if (existingCategory) {
-      return res.status(400).send({ message: 'Category with this name already exists in the list' });
-    }
-
-    // Update the category
-    const updatedCategory = await Category.findByIdAndUpdate(
-      categoryId,
-      { name, budget },
-      { new: true }
-    );
-
-    res.status(200).send(updatedCategory);
+    res.status(200).send(result.category);
   } catch (error) {
     console.error('Error updating category:', error);
     res.status(500).send({ message: 'Internal server error' });

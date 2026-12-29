@@ -140,3 +140,36 @@ describe('removed categories', () => {
     expect(removalMonth('2020-01-01', now).toISOString()).toBe('2027-01-01T00:00:00.000Z');
   });
 });
+
+describe('PUT /api/list/lists/:listId/categories/:categoryId', () => {
+  const rename = (name, categoryId = 'food') =>
+    request(app)
+      .put(`/api/list/lists/${ids.list}/categories/${categoryId}`)
+      .set(as(ids.member))
+      .send({ name, budget: 20 });
+
+  /** A list as loaded: category ids until `populate` swaps in the documents. */
+  beforeEach(() => {
+    const documents = categoriesOf(
+      { _id: 'food', name: 'Food' },
+      { _id: 'fun', name: 'Fun' },
+      { _id: 'old', name: 'Travel', removedFrom: new Date('2026-12-01') }
+    );
+    const list = aList({ categories: ['food', 'fun', 'old'] });
+    list.populate = jest.fn(async () => Object.assign(list, { categories: documents }));
+    List.findById.mockResolvedValue(list);
+    Category.findById = jest.fn().mockResolvedValue({ _id: 'food', name: 'Food' });
+    Category.findByIdAndUpdate.mockImplementation(async (_id, changes) => ({ _id, ...changes }));
+  });
+
+  it.each(['Fun', 'fun', ' Fun ', 'Travel'])('refuses the name "%s" of another category', async (name) => {
+    expect((await rename(name)).status).toBe(400);
+    expect(Category.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each(['Food', 'FOOD', 'Groceries'])('accepts "%s"', async (name) => {
+    const res = await rename(name);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ name, budget: 20 });
+  });
+});

@@ -60,6 +60,26 @@ async function addCategory(list, { name, budget }, deps = models) {
   return { category: await restore(existing._id, values, deps) };
 }
 
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Renames or re-budgets a category. Names stay unique, counting removed categories too. */
+async function updateCategory(list, categoryId, { name, budget }, { Category } = models) {
+  await list.populate('categories');
+  if (!list.categories.some((category) => String(category._id) === categoryId)) {
+    return { status: 404, message: 'Category not found' };
+  }
+
+  const isTaken = list.categories.some(
+    (category) => String(category._id) !== categoryId && sameName(category.name, name)
+  );
+  if (isTaken) {
+    return { status: 400, message: 'Category with this name already exists in the list' };
+  }
+
+  const changes = { name: name.trim(), budget };
+  return { category: await Category.findByIdAndUpdate(categoryId, changes, { new: true }) };
+}
+
 /** Returns the list's `Others` category, creating or restoring it when needed. */
 async function fallbackCategory(list, deps) {
   const existing = list.categories.find(isFallback);
@@ -103,4 +123,11 @@ async function removeCategory(list, categoryId, from, deps = models) {
   return { keptForHistory: Boolean(hasHistory) };
 }
 
-module.exports = { findCategoryFor, removalMonth, addCategory, removeCategory, deleteUnusedCategories };
+module.exports = {
+  findCategoryFor,
+  removalMonth,
+  addCategory,
+  updateCategory,
+  removeCategory,
+  deleteUnusedCategories,
+};
