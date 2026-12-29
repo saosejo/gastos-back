@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const Capture = require('../models/capture');
 const Expense = require('../models/expense');
 const List = require('../models/list');
+const { findDuplicates } = require('./captureDuplicates');
 const { createExpense, readDescription, readExpenseValues, removeExpense } = require('./expenses');
 
 const models = { Capture, Expense, List };
@@ -34,10 +35,11 @@ const toInboxItem = (capture) => ({
   duplicateCount: capture.duplicateCount ?? 0,
 });
 
-/** The captures waiting for the user, newest first. */
-async function listPendingCaptures(userId, { Capture } = models) {
-  const captures = await Capture.find(awaitingReview(userId, Date.now())).sort({ receivedAt: -1 });
-  return captures.map(toInboxItem);
+/** The captures waiting for the user, newest first, with likely duplicates flagged. */
+async function listPendingCaptures(userId, deps = models) {
+  const captures = await deps.Capture.find(awaitingReview(userId, Date.now())).sort({ receivedAt: -1 });
+  const isDuplicate = await findDuplicates(userId, captures, deps);
+  return captures.map((capture) => ({ ...toInboxItem(capture), possibleDuplicate: isDuplicate(capture) }));
 }
 
 /** Records the outcome. The raw text is not kept once a capture is handled. */
