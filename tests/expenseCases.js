@@ -14,6 +14,8 @@ const invalidAmounts = [
   '12abc', '12,5', 'abc', '   ', 'NaN', 'Infinity', '1e400',
   '0', '-0', '-3', -3,
   true, [5], ['12'], { value: 5 },
+  // Text that is a number to JavaScript, but not plain digits with an optional decimal part
+  '1e3', '1E3', '0x10', '0b11', '0o7', ' 12 ', ' 12', '12 ', '12\n', '\t12', '+12', '.5', '12.', '1_000', '1,000',
 ];
 
 /** Real calendar days written `YYYY-MM-DD`. */
