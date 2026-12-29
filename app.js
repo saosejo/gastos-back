@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const userRoutes = require('./routes/userRoutes');
 const listRoutes = require('./routes/listRoutes');
+const captureKeyRoutes = require('./routes/captureKeyRoutes');
 
 const defaultOrigins = [
   'http://localhost:5173',                // for local dev
@@ -38,6 +39,7 @@ function createApp({
 
   app.use('/api/users', userRoutes);
   app.use('/api/list', listRoutes);
+  app.use('/api/capture-key', captureKeyRoutes);
 
   app.get('/status', (req, res) => {
     const connected = isDbConnected();
