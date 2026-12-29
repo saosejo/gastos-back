@@ -4,6 +4,7 @@ const userRoutes = require('./routes/userRoutes');
 const listRoutes = require('./routes/listRoutes');
 const captureKeyRoutes = require('./routes/captureKeyRoutes');
 const captureRoutes = require('./routes/captureRoutes');
+const { bodyErrorHandler } = require('./service/bodyErrorHandler');
 
 const defaultOrigins = [
   'http://localhost:5173',                // for local dev
@@ -52,6 +53,8 @@ function createApp({
       message: connected ? 'MongoDB connection successful' : 'MongoDB not connected',
     });
   });
+
+  app.use(bodyErrorHandler);
 
   return app;
 }
