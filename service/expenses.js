@@ -19,6 +19,11 @@ function readAmount(value) {
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
+/** A description with something in it, trimmed. Anything else is `null`. */
+function readDescription(value) {
+  return (typeof value === 'string' && value.trim()) || null;
+}
+
 /** A real calendar day written `YYYY-MM-DD`, as noon UTC of that day. Anything else is `null`. */
 function readDay(value) {
   if (typeof value !== 'string') return null;
@@ -50,8 +55,9 @@ function readExpenseValues({ amount, date }) {
 /**
  * Adds an expense to a list the user has already been allowed to use.
  * Returns `{ expense }` with category and creator populated, or `{ status, message }` for bad input.
+ * `expenseId` is an ID the caller has reserved; one in `values` is never used.
  */
-async function createExpense(list, values, userId, { Expense } = models) {
+async function createExpense(list, values, userId, { expenseId, Expense = models.Expense } = {}) {
   const read = readExpenseValues(values);
   if (read.status) return read;
 
@@ -64,6 +70,7 @@ async function createExpense(list, values, userId, { Expense } = models) {
   }
 
   const expense = new Expense({
+    ...(expenseId && { _id: expenseId }),
     description: values.description,
     amount,
     date,
@@ -103,7 +110,7 @@ async function updateExpense(expenseId, values, userId, { List, Expense } = mode
   }
 
   const changes = {
-    description: values.description.trim(),
+    description: readDescription(values.description),
     amount: read.amount,
     category: category._id,
     date: read.date,
@@ -114,4 +121,11 @@ async function updateExpense(expenseId, values, userId, { List, Expense } = mode
   return { expense: updated };
 }
 
-module.exports = { readExpenseValues, createExpense, updateExpense };
+/** Deletes an expense and its reference on the list. */
+async function removeExpense(listId, expenseId, { List, Expense } = models) {
+  // The reference goes first, so a failure cannot leave the list naming a missing expense.
+  await List.findByIdAndUpdate(listId, { $pull: { expenses: expenseId } });
+  await Expense.findByIdAndDelete(expenseId);
+}
+
+module.exports = { readDescription, readExpenseValues, createExpense, updateExpense, removeExpense };

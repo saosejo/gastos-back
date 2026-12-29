@@ -18,7 +18,12 @@ const captureSchema = new mongoose.Schema({
   payloadHash: String,
   status: { type: String, enum: ['pending', 'accepted', 'ignored'], default: 'pending' },
   duplicateCount: { type: Number, default: 0 },
-  lastDuplicateAt: Date
+  lastDuplicateAt: Date,
+  // Set while a request is accepting or ignoring the capture.
+  claimedAt: Date,
+  // Reserved by the first accept, so that a retry cannot make a second expense.
+  expenseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Expense' },
+  handledAt: Date
 });
 
 // For the daily cap and retry lookup, and for the pending cap.
