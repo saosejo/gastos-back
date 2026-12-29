@@ -122,6 +122,7 @@ describe('POST /api/captures', () => {
     ['only a merchant', { merchant: 'Cafe' }],
     ['only text', { text: 'Payment made' }],
     ['text with an empty merchant and amount', { amount: '', merchant: '', text: 'Payment made' }],
+    ['null beside an amount', { amount: 3, merchant: null, text: null, occurredAt: null, eventId: null, source: null }],
   ])('accepts a body with %s', async (_, body) => {
     await capture(body);
 
@@ -209,6 +210,37 @@ describe('capture key authentication', () => {
     refused(await send('gck_unknown', { merchant: { $gt: '' } }));
   });
 
+  const sendBroken = (header) => {
+    const pending = request(app).post(URL).set('Content-Type', 'application/json');
+    if (header !== undefined) pending.set('Authorization', header);
+    return pending.send('{"merchant":"SECRET-MERCHANT",}');
+  };
+
+  it.each([
+    ['no Authorization header', undefined],
+    ['a wrong key', `Bearer gck_${'A'.repeat(43)}`],
+    ['a login token', authHeaderFor(ids.owner)],
+  ])('answers 401, not 400, to broken JSON with %s', async (_, header) => {
+    const res = await sendBroken(header);
+
+    refused(res);
+    expect(res.text).not.toContain('SECRET');
+    expect(logged.join('\n')).not.toContain('SECRET');
+  });
+
+  it('answers 400 in JSON to broken JSON with a valid key, without repeating it', async () => {
+    const key = await issueKey();
+
+    const res = await sendBroken(`Bearer ${key}`);
+
+    expect(res.status).toBe(400);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(res.body).toEqual({ message: expect.any(String) });
+    expect(res.text).not.toMatch(/SECRET|SyntaxError|node_modules/);
+    expect(logged.join('\n')).not.toContain('SECRET');
+    expect(stored()).toEqual([]);
+  });
+
   it('does not accept the key from the body or the URL', async () => {
     const key = await issueKey();
 
@@ -229,6 +261,7 @@ describe('bad input', () => {
     ['nothing', {}],
     ['only fields that describe nothing', { source: 'iphone', eventId: 'x', occurredAt: '2026-12-29T14:05:09Z' }],
     ['only blank strings', { amount: '  ', merchant: '', text: '   ' }],
+    ['only nulls', { amount: null, merchant: null, text: null }],
   ])('answers 400 for a body with %s', async (_, body) => {
     await refuse(send(await issueKey(), body));
   });
@@ -282,11 +315,14 @@ describe('amount', () => {
     ['12.50', 12.5],
     ['12,50', 12.5],
     ['$12.50', 12.5],
-    ['12,50 €', 12.5],
-    ['€\u00a012,50', 12.5],
-    ['12,50\u202f€', 12.5],
-    [' £ 0.99 ', 0.99],
-    ['¥1200', 1200],
+    ['CA$12.50', 12.5],
+    ['CA$ 12,50', 12.5],
+    ['C$12.50', 12.5],
+    ['CAD 12.50', 12.5],
+    ['12.50 CAD', 12.5],
+    ['12,50\u00a0$', 12.5],
+    ['12,50\u202f$', 12.5],
+    [' $ 0.99 ', 0.99],
   ])('reads %j as %d', async (amount, expected) => {
     const doc = await capture(payment({ amount }));
 
@@ -295,6 +331,10 @@ describe('amount', () => {
 
   it.each([
     'abc', '12abc', '1.2.3', '1,2,3', '$', '0', '0,00', '-5', '-$5.00', '$-5', 'Infinity', 0, -12.5,
+    // Another currency is never taken as Canadian.
+    '12,50 €', '€\u00a012.50', '£0.99', '¥1200', 'USD 12.50', '12.50 USD', 'US$12.50', 'EUR 12',
+    // 1234 or 1.234: not guessed.
+    '1,234', '1.234',
   ])('stores %j as no amount and keeps the raw value in the text', async (amount) => {
     const doc = await capture(payment({ amount, text: 'Original notice' }));
 
@@ -309,6 +349,14 @@ describe('amount', () => {
 
     expect(doc.amount ?? null).toBeNull();
     expect(doc.text).toContain('twelve');
+  });
+
+  it('shortens the text, never the raw value, to stay within 1000 characters', async () => {
+    const doc = await capture(payment({ amount: 'EUR 12', text: 'x'.repeat(1000) }));
+
+    expect(doc.text).toHaveLength(1000);
+    expect(doc.text.startsWith('xxx')).toBe(true);
+    expect(doc.text).toContain('EUR 12');
   });
 
   it('does not store a number too large to be an amount', async () => {
@@ -339,6 +387,9 @@ describe('occurredAt and occurredOn', () => {
     ['2026-12-30T00:30:00+13:00', '2026-12-29T11:30:00.000Z', '2026-12-30'],
     ['2026-12-29T14:05:09.123+01:00', '2026-12-29T13:05:09.123Z', '2026-12-29'],
     ['2026-12-29T14:05+01:00', '2026-12-29T13:05:00.000Z', '2026-12-29'],
+    ['2026-12-29T23:30:00-04:00', '2026-12-30T03:30:00.000Z', '2026-12-29'],
+    ['2026-12-29T23:30:00-0400', '2026-12-30T03:30:00.000Z', '2026-12-29'],
+    ['2026-12-30T00:30:00+0530', '2026-12-29T19:00:00.000Z', '2026-12-30'],
   ])('takes the local day from %s', async (occurredAt, instant, day) => {
     const doc = await capture(payment({ occurredAt }));
 
@@ -415,6 +466,7 @@ describe('retries of the same payment', () => {
     ['no eventId', payment()],
     ['a time in UTC', payment({ occurredAt: '2026-12-29T14:05:09Z' })],
     ['milliseconds', payment({ occurredAt: '2026-12-29T14:05:09.250-05:00' })],
+    ['an offset without a colon', payment({ occurredAt: '2026-12-29T14:05:09-0400' })],
     ['one second past midnight', payment({ occurredAt: '2026-12-29T00:00:01-05:00' })],
     ['a whole minute', payment({ occurredAt: '2026-12-29T14:05:00-05:00' })],
     ['only a merchant', { merchant: 'Cafe', occurredAt: '2026-12-29T14:05:09-05:00' }],
@@ -444,6 +496,13 @@ describe('retries of the same payment', () => {
   ])('stores both when they differ in %s', async (_, difference) => {
     expectBothStored(await twice(payment({ eventId: 'tap-1' }), payment({ eventId: 'tap-1', ...difference })));
   });
+
+  it.each([['12.50', '12,50'], ['12.50', 12.5]])(
+    'compares values as received, so %j and %j are different payments',
+    async (first, second) => {
+      expectBothStored(await twice(payment({ amount: first }), payment({ amount: second })));
+    },
+  );
 
   it('stores both when two unreadable amounts differ', async () => {
     expectBothStored(await twice(payment({ amount: 'abc' }), payment({ amount: 'xyz' })));

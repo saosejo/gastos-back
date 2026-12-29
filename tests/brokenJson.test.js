@@ -27,7 +27,6 @@ afterEach(() => jest.restoreAllMocks());
 
 describe('a request whose JSON is broken', () => {
   it.each([
-    ['post', '/api/captures'],
     ['post', '/api/users/login'],
     ['post', '/api/users/register'],
     ['post', '/api/list/createList'],
