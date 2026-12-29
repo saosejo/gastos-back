@@ -7,6 +7,8 @@ const Recurrence = require('../models/recurrence');
 const Category = require('../models/category');
 const { authMiddleware, signToken }  = require('../service/authMiddleware');
 const { isListMember, requireListAccess } = require('../service/listAccess');
+const { findCategoryFor, removalMonth, addCategory, updateCategory, removeCategory } = require('../service/categories');
+const { deleteList } = require('../service/listDeletion');
 const { signInWithGoogle, GoogleAuthError } = require('../service/googleAuth');
 
 const router = express.Router();
@@ -154,8 +156,10 @@ router.post('/expenses', authMiddleware, requireListAccess({ listIdFrom: (req) =
 
     const listSearch = await req.list.populate('categories');
 
+    const date = expenseReq.date ? new Date(expenseReq.date + 'T12:00:00.000Z') : new Date();
+
     // Find the category ID by matching the category name in the list's categories
-    const category = listSearch.categories.find(cat => cat.name === expenseReq.category?.name);
+    const category = findCategoryFor(listSearch.categories, expenseReq.category?.name, date);
     if (!category) {
         return res.status(400).send({ message: 'Category not found in the list' });
     }
@@ -164,7 +168,7 @@ router.post('/expenses', authMiddleware, requireListAccess({ listIdFrom: (req) =
     const expense = new Expense({
         description: expenseReq.description,
         amount,
-        date: expenseReq.date ? new Date(expenseReq.date + 'T12:00:00.000Z') : new Date(),
+        date,
         listId: listSearch._id,
         createdBy: userId,
         category: category._id, // Use the found category ID
@@ -260,7 +264,8 @@ router.put('/expenses/:expenseId', authMiddleware, async (req, res) => {
 
     // Find the category ID by matching the category name in the list's categories
     const list = await List.findById(expense.listId._id).populate('categories');
-    const categoryObj = list.categories.find(cat => cat.name === category.name);
+    const expenseDate = new Date(date + 'T12:00:00.000Z');
+    const categoryObj = findCategoryFor(list.categories, category.name, expenseDate);
     if (!categoryObj) {
       return res.status(400).send({ message: 'Category not found in the list' });
     }
@@ -272,7 +277,7 @@ router.put('/expenses/:expenseId', authMiddleware, async (req, res) => {
         description: description.trim(),
         amount: parseFloat(amount),
         category: categoryObj._id,
-        date: new Date(date + 'T12:00:00.000Z')
+        date: expenseDate
       },
       { new: true }
     ).populate('category').populate('createdBy');
@@ -287,82 +292,44 @@ router.put('/expenses/:expenseId', authMiddleware, async (req, res) => {
 // Add a new category to a specific list
 router.post('/lists/:listId/categories', authMiddleware, requireListAccess(), async (req, res) => {
   try {
-    const category = req.body.category;
+    const { category } = req.body;
 
-    // Validate input
     if (!category || !isNonEmptyString(category.name)) {
       return res.status(400).send({ message: 'Category name is required' });
     }
 
-    const list = await req.list.populate('categories');
-
-    // Check if category with same name already exists in this list
-    const existingCategory = list.categories.find(cat => cat.name === category.name);
-    if (existingCategory) {
-      return res.status(400).send({ message: 'Category with this name already exists in the list' });
+    const result = await addCategory(req.list, category);
+    if (!result.category) {
+      return res.status(result.status).send({ message: result.message });
     }
-
-    // Create new category
-    const savedCategory = await new Category({
-      name: category.name,
-      budget: category.budget || 0,
-    }).save();
-
-    // Add category to list
-    list.categories.push(savedCategory._id);
-    await list.save();
-
-    // Return the created category
-    res.status(201).send(savedCategory);
+    res.status(201).send(result.category);
   } catch (error) {
     console.error('Error adding category:', error);
     res.status(500).send({ message: 'Internal server error' });
   }
 });
 
-// Delete a category from a list
+// Remove a category from a list, from the current month onwards
 router.delete('/lists/:listId/categories/:categoryId', authMiddleware, requireListAccess(), async (req, res) => {
   try {
-    const { listId, categoryId } = req.params;
-    const list = req.list;
-
-    // Check if category exists in MongoDB (not just in the list)
-    const category = await Category.findById(categoryId);
-    if (!category) {
-      return res.status(404).send({ message: 'Category not found' });
+    const result = await removeCategory(req.list, req.params.categoryId, removalMonth(req.query.from));
+    if (result.status) {
+      return res.status(result.status).send({ message: result.message });
     }
-
-    // Check if category exists in the list's categories array
-    if (!list.categories.includes(categoryId)) {
-      return res.status(400).send({ message: 'Category not associated with this list' });
-    }
-
-    // Remove category from list
-    list.categories.pull(categoryId);
-    await list.save();
-
-    // Delete all expenses associated with this category in this list
-    await Expense.deleteMany({
-      listId: list._id,
-      category: categoryId
-    });
-
-    // Delete the category itself (only if not used in other lists)
-    const isUsedInOtherLists = await List.exists({
-      _id: { $ne: listId },
-      categories: categoryId
-    });
-
-    if (!isUsedInOtherLists) {
-      await Category.findByIdAndDelete(categoryId);
-    }
-
-    res.status(200).send({
-      message: 'Category removed from list successfully',
-      categoryDeleted: !isUsedInOtherLists
-    });
+    res.status(200).send(result);
   } catch (error) {
     console.error('Error deleting category:', error);
+    res.status(500).send({ message: 'Internal server error' });
+  }
+});
+
+// Only the owner of a list can delete it.
+router.delete('/lists/:listId', authMiddleware, requireListAccess({ ownerOnly: true }), async (req, res) => {
+  try {
+    await deleteList(req.list);
+    res.status(200).send({ message: 'List deleted successfully' });
+  } catch (error) {
+    console.error('Error deleting list:', error);
     res.status(500).send({ message: 'Internal server error' });
   }
 });
@@ -370,42 +337,17 @@ router.delete('/lists/:listId/categories/:categoryId', authMiddleware, requireLi
 // Update a category in a list
 router.put('/lists/:listId/categories/:categoryId', authMiddleware, requireListAccess(), async (req, res) => {
   try {
-    const { categoryId } = req.params;
     const { name, budget } = req.body;
-    const list = req.list;
 
-    // Validate input
     if (!isNonEmptyString(name) || budget === undefined) {
       return res.status(400).send({ message: 'Category name and budget are required' });
     }
 
-    // Check if category exists in MongoDB
-    const category = await Category.findById(categoryId);
-    if (!category) {
-      return res.status(404).send({ message: 'Category not found' });
+    const result = await updateCategory(req.list, req.params.categoryId, { name, budget });
+    if (result.status) {
+      return res.status(result.status).send({ message: result.message });
     }
-
-    // Check if category exists in the list's categories array
-    if (!list.categories.includes(categoryId)) {
-      return res.status(400).send({ message: 'Category not associated with this list' });
-    }
-
-    // Check if new name conflicts with existing categories in this list
-    const existingCategory = list.categories.find(cat =>
-      cat.toString() !== categoryId && cat.name === name
-    );
-    if (existingCategory) {
-      return res.status(400).send({ message: 'Category with this name already exists in the list' });
-    }
-
-    // Update the category
-    const updatedCategory = await Category.findByIdAndUpdate(
-      categoryId,
-      { name, budget },
-      { new: true }
-    );
-
-    res.status(200).send(updatedCategory);
+    res.status(200).send(result.category);
   } catch (error) {
     console.error('Error updating category:', error);
     res.status(500).send({ message: 'Internal server error' });
