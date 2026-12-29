@@ -21,7 +21,7 @@ const captureKeyAuth = handle(async (req, res, next) => {
   const userId = key ? await findKeyOwner(key) : null;
   if (!userId) return res.status(401).json({ message: 'Invalid capture key' });
 
-  req.user = userId;
+  req.user = String(userId);
   next();
 });
 

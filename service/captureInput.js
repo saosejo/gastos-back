@@ -37,15 +37,20 @@ function readValues(body) {
 }
 
 // Canadian dollars only: any other currency is left for the user to convert.
-const CURRENCY = String.raw`(?:CA\$|C\$|CAD|\$)?`;
+const CURRENCY = String.raw`(?:CA\$|C\$|CAD|\$)`;
 // At most two decimals, and no thousands separators: "1,234" could be either.
-const AMOUNT = new RegExp(String.raw`^\s*${CURRENCY}\s*(\d+(?:[.,]\d{1,2})?)\s*${CURRENCY}\s*$`);
+// Spaces are matched only beside a marker, so no two parts can take the same ones:
+// a pattern where they can takes far too long on a long run of spaces.
+const AMOUNT = new RegExp(String.raw`^(?:${CURRENCY}\s*)?(\d+(?:[.,]\d{1,2})?)(?:\s*${CURRENCY})?$`);
+// Longer than any amount; such a value is not even matched.
+const AMOUNT_LENGTH_LIMIT = 40;
 
 /** A positive number, or null when the value cannot be read without guessing. */
 function parseAmount(value) {
   let number = value;
   if (typeof value === 'string') {
-    const match = AMOUNT.exec(value);
+    const trimmed = value.trim();
+    const match = trimmed.length <= AMOUNT_LENGTH_LIMIT && AMOUNT.exec(trimmed);
     if (!match) return null;
     number = Number(match[1].replace(',', '.'));
   }
