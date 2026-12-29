@@ -134,6 +134,24 @@ describe('GET /api/captures', () => {
   });
 });
 
+/** A capture whose expense, under the reserved ID, was stored but never recorded on it. */
+const seedLeftover = (listed, capture = {}) => {
+  Expense.insert({
+    _id: UNKNOWN_ID, listId: listIds.own, amount: 12.5, description: 'Lunch',
+    category: categoryId, createdBy: ids.owner, date: NOW,
+  });
+  if (listed) List.patch(listIds.own, { expenses: [UNKNOWN_ID] });
+  return seedCapture({ expenseId: UNKNOWN_ID, ...capture });
+};
+
+const expectLeftoverKept = () => {
+  expect(expenses().map((e) => String(e._id))).toEqual([UNKNOWN_ID]);
+  expect(expenses()[0].amount).toBe(12.5);
+  expect(expensesOfList(listIds.own)).toEqual([UNKNOWN_ID]);
+  expect(Expense.deleteOne).not.toHaveBeenCalled();
+  expect(Expense.findByIdAndDelete).not.toHaveBeenCalled();
+};
+
 describe('POST /api/captures/:captureId/accept', () => {
   it.each([
     ['the list owner', ids.owner],
@@ -391,15 +409,6 @@ describe('POST /api/captures/:captureId/accept', () => {
   });
 
   describe('when the reserved expense already exists', () => {
-    const seedLeftover = (listed) => {
-      Expense.insert({
-        _id: UNKNOWN_ID, listId: listIds.own, amount: 12.5, description: 'Lunch',
-        category: categoryId, createdBy: ids.owner, date: NOW,
-      });
-      if (listed) List.patch(listIds.own, { expenses: [UNKNOWN_ID] });
-      return seedCapture({ expenseId: UNKNOWN_ID });
-    };
-
     it.each([
       ['missing from its list', false],
       ['already on its list', true],
@@ -456,6 +465,27 @@ describe('POST /api/captures/:captureId/ignore', () => {
     expect((await ignore(id)).status).toBe(404);
   });
 
+  it.each([
+    ['missing from its list', false],
+    ['already on its list', true],
+  ])('links a reserved expense that exists (%s), marks the capture accepted and answers 409', async (_, listed) => {
+    const { _id } = seedLeftover(listed);
+
+    const res = await ignore(_id);
+
+    expect(res.status).toBe(409);
+    expectLeftoverKept();
+    expectHandled(_id, 'accepted');
+  });
+
+  it('ignores a capture whose reserved expense was never stored', async () => {
+    const { _id } = seedCapture({ expenseId: UNKNOWN_ID });
+
+    expect((await ignore(_id)).status).toBe(200);
+    expectHandled(_id, 'ignored');
+    expectNoExpense();
+  });
+
   it('lets only one of a concurrent accept and ignore win', async () => {
     const { _id } = seedCapture();
 
@@ -475,6 +505,75 @@ describe('POST /api/captures/:captureId/ignore', () => {
     expect(res.status).toBe(500);
     expect(res.text).not.toContain('db down');
     expect(logs()).not.toMatch(/Corner Shop|You paid/);
+  });
+});
+
+describe('the claim on a capture', () => {
+  const LIFETIME = 5 * 60 * 1000;
+  const claimed = (age) => ({ claimedAt: new Date(NOW.getTime() - age) });
+  const reviews = [['accept', accept, 201, 'accepted'], ['ignore', ignore, 200, 'ignored']];
+
+  it('is claimedAt on a pending capture, set with the reserved ID before the expense is saved', async () => {
+    const { _id } = seedCapture();
+    let during;
+    // Only looks at what is stored at the time of the write; nothing fails.
+    Expense.failWhen((method) => {
+      if (method === 'save') during = captureById(_id);
+      return false;
+    });
+
+    expect((await accept(_id)).status).toBe(201);
+
+    expect(during.status).toBe('pending');
+    expect(new Date(during.claimedAt).toISOString()).toBe(NOW.toISOString());
+    expect(String(during.expenseId)).toBe(String(expenses()[0]._id));
+  });
+
+  describe.each(reviews)('%s', (_, review, success, status) => {
+    it.each([
+      ['just taken', 0],
+      ['one millisecond short of 5 minutes old', LIFETIME - 1],
+    ])('answers 409 and changes nothing while the claim is %s', async (__, age) => {
+      const { _id } = seedCapture(claimed(age));
+      const before = captureById(_id);
+
+      const res = await review(_id);
+
+      expect(res.status).toBe(409);
+      expect(captureById(_id)).toEqual(before);
+      expectNoExpense();
+    });
+
+    it('goes ahead once the claim is exactly 5 minutes old', async () => {
+      const { _id } = seedCapture(claimed(LIFETIME));
+
+      expect((await review(_id)).status).toBe(success);
+      expectHandled(_id, status);
+    });
+  });
+
+  it('lists a capture again once its claim is 5 minutes old', async () => {
+    seedCapture(claimed(LIFETIME));
+
+    expect((await inbox()).body).toHaveLength(1);
+  });
+
+  it('creates the expense under the ID an abandoned request reserved', async () => {
+    const { _id } = seedCapture({ ...claimed(LIFETIME), expenseId: UNKNOWN_ID });
+
+    const res = await accept(_id);
+
+    expect(res.status).toBe(201);
+    expect(res.body._id).toBe(UNKNOWN_ID);
+    expect(expensesOfList()).toEqual([UNKNOWN_ID]);
+  });
+
+  it.each(reviews)('%s links the expense an abandoned request left and answers 409', async (_, review) => {
+    const { _id } = seedLeftover(false, claimed(LIFETIME));
+
+    expect((await review(_id)).status).toBe(409);
+    expectLeftoverKept();
+    expectHandled(_id, 'accepted');
   });
 });
 

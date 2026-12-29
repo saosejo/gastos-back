@@ -31,7 +31,7 @@ describe('Capture model', () => {
   });
 
   it('keeps what reviewing a capture records', () => {
-    expect(Object.keys(Capture().schema.paths)).toEqual(expect.arrayContaining(['expenseId', 'handledAt']));
+    expect(Object.keys(Capture().schema.paths)).toEqual(expect.arrayContaining(['expenseId', 'claimedAt', 'handledAt']));
   });
 
   it('starts pending and never received twice', () => {

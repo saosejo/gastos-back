@@ -95,11 +95,11 @@ describe('possibleDuplicate', () => {
   describe('without an amount', () => {
     const noAmount = (overrides) => seedCapture({ amount: null, ...overrides });
 
-    it('is true for identical text', async () => {
+    it('is false even for identical text', async () => {
       const capture = noAmount();
       noAmount();
 
-      expect(await flagOf(capture)).toBe(true);
+      expect(await flagOf(capture)).toBe(false);
     });
 
     it.each([
@@ -152,6 +152,38 @@ describe('possibleDuplicate', () => {
       seedExpense(expense);
 
       expect(await flagOf(capture)).toBe(false);
+    });
+  });
+
+  describe('days apart', () => {
+    /** A payment made at this UTC time, on the local day it falls on. */
+    const paidAt = (iso) => {
+      const time = new Date(iso);
+      return { occurredAt: time, receivedAt: time, occurredOn: iso.slice(0, 10) };
+    };
+
+    // Calendar days count, not hours: 47 hours can be one day apart, 25 hours two.
+    it.each([
+      ['one day, 47 hours apart', '2026-12-28T00:30:00Z', '2026-12-29T23:30:00Z', true],
+      ['two days, 25 hours apart', '2026-12-27T23:30:00Z', '2026-12-29T00:30:00Z', false],
+    ])('flags captures by calendar day: %s', async (_, earlier, later, flagged) => {
+      const first = seedCapture(paidAt(earlier));
+      const second = seedCapture(paidAt(later));
+
+      expect(await flagOf(first)).toBe(flagged);
+      expect(await flagOf(second)).toBe(flagged);
+    });
+
+    it.each([
+      ['2026-12-28', true],
+      ['2026-12-30', true],
+      ['2026-12-27', false],
+      ['2026-12-31', false],
+    ])('compares a capture of 29 December with an expense of %s: %s', async (day, flagged) => {
+      const capture = seedCapture();
+      seedExpense({ date: new Date(`${day}T12:00:00.000Z`) });
+
+      expect(await flagOf(capture)).toBe(flagged);
     });
   });
 
