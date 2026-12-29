@@ -30,11 +30,8 @@
     "setupFiles": [
       "<rootDir>/tests/setup.js"
     ],
-    "roots": [
-      "<rootDir>/tests"
-    ],
     "testMatch": [
-      "**/*.test.js"
+      "**/tests/**/*.test.js"
     ]
   }
 }
