@@ -35,9 +35,18 @@ async function getKeyStatus(userId, { model = CaptureKey } = {}) {
   return { exists: true, createdAt, ...(lastUsedAt && { lastUsedAt }) };
 }
 
+/** The ID of the user whose key this is, or null. Records that the key was used. */
+async function findKeyOwner(key, { model = CaptureKey } = {}) {
+  const found = await model.findOneAndUpdate(
+    { keyHash: hashKey(key) },
+    { $set: { lastUsedAt: new Date() } }
+  );
+  return found ? found.userId : null;
+}
+
 /** Makes the user's key unusable. Does nothing if there is none. */
 async function revokeKey(userId, { model = CaptureKey } = {}) {
   await model.deleteOne({ userId });
 }
 
-module.exports = { createKey, getKeyStatus, revokeKey };
+module.exports = { createKey, getKeyStatus, findKeyOwner, revokeKey };
