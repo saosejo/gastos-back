@@ -38,18 +38,11 @@ const Expense = require('../models/expense');
 const Category = require('../models/category');
 const Recurrence = require('../models/recurrence');
 const { createApp } = require('../app');
-const { authHeaderFor, populatable, ids, aList } = require('./helpers');
+const { authHeaderFor, populatable, mockConstructor, ids, aList } = require('./helpers');
 
 const app = createApp();
 
 const as = (userId) => ({ Authorization: authHeaderFor(userId) });
-
-/** Makes `new Model(doc)` return `doc` plus an `_id` and a `save` that resolves. */
-const mockConstructor = (Model, _id) =>
-  Model.mockImplementation(function (doc) {
-    Object.assign(this, doc, { _id });
-    this.save = jest.fn().mockResolvedValue(this);
-  });
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -147,45 +140,6 @@ describe('GET /api/list/expenses/:listId', () => {
 
   it('answers 404 for an invalid list ID', async () => {
     expect((await getExpenses(ids.owner, 'undefined')).status).toBe(404);
-  });
-});
-
-describe('POST /api/list/expenses', () => {
-  const food = { _id: 'c1', name: 'Food' };
-  const addExpense = (userId, body = {}) =>
-    request(app)
-      .post('/api/list/expenses')
-      .set(as(userId))
-      .send({ listId: ids.list, amount: '12.5', description: 'Lunch', category: { name: 'Food' }, ...body });
-
-  beforeEach(() => {
-    mockConstructor(Expense, 'new-expense');
-    List.findById.mockResolvedValue(aList({ categories: [food] }));
-    Expense.findById.mockReturnValue({ populate: () => populatable({ _id: 'new-expense', amount: 12.5 }) });
-  });
-
-  it('lets a member add an expense', async () => {
-    const res = await addExpense(ids.member);
-    expect(res.status).toBe(201);
-    expect(Expense).toHaveBeenCalledWith(expect.objectContaining({ createdBy: ids.member, category: 'c1', amount: 12.5 }));
-  });
-
-  it('refuses a stranger and saves nothing', async () => {
-    const res = await addExpense(ids.stranger);
-    expect(res.status).toBe(403);
-    expect(Expense).not.toHaveBeenCalled();
-  });
-
-  it('answers 404 when the list ID is missing', async () => {
-    expect((await addExpense(ids.owner, { listId: undefined })).status).toBe(404);
-  });
-
-  it('rejects an amount that is not a number', async () => {
-    expect((await addExpense(ids.owner, { amount: 'abc' })).status).toBe(400);
-  });
-
-  it('rejects a category that is not in the list', async () => {
-    expect((await addExpense(ids.owner, { category: { name: 'Rent' } })).status).toBe(400);
   });
 });
 

@@ -7,6 +7,13 @@ const authHeaderFor = (userId) =>
 /** Mimics `Model.method(...).populate(...)`, the shape the routes await. */
 const populatable = (value) => ({ populate: jest.fn().mockResolvedValue(value) });
 
+/** Makes `new Model(doc)` return `doc` plus an `_id` and a `save` that resolves. */
+const mockConstructor = (Model, _id) =>
+  Model.mockImplementation(function (doc) {
+    Object.assign(this, doc, { _id });
+    this.save = jest.fn().mockResolvedValue(this);
+  });
+
 /** Valid MongoDB ObjectId strings, used as stable IDs in tests. */
 const ids = {
   owner: '64b000000000000000000001',
@@ -28,4 +35,4 @@ const aList = (overrides = {}) => ({
   ...overrides,
 });
 
-module.exports = { authHeaderFor, populatable, ids, aList };
+module.exports = { authHeaderFor, populatable, mockConstructor, ids, aList };
