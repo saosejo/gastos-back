@@ -69,6 +69,13 @@ describe('a request whose body is not the gzip it claims to be', () => {
 });
 
 describe('other errors', () => {
+  it('such as a malformed URL are not reported as an unreadable body', async () => {
+    const res = await request(app).delete('/api/list/expenses/%E0%A4%A');
+
+    expect(res.status).toBe(400);
+    expect(res.text).not.toContain('request body');
+  });
+
   it('are not reported as a bad request', async () => {
     const res = await request(app).get('/status').set('Origin', 'https://not-allowed.example.com');
 
