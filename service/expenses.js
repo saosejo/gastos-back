@@ -8,11 +8,13 @@ const { isListMember } = require('./listAccess');
 const models = { List, Expense };
 
 const DAY_FORMAT = 'YYYY-MM-DD';
+const PLAIN_DECIMAL = /^\d+(\.\d+)?$/;
 const categoryNotFound = { status: 400, message: 'Category not found in the list' };
 
-/** A number, or text holding only a number, as a finite number above 0. Anything else is `null`. */
+/** A number, or plain digits with an optional decimal part, above 0 and finite. Anything else is `null`. */
 function readAmount(value) {
-  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const isNumberLike = typeof value === 'number' || (typeof value === 'string' && PLAIN_DECIMAL.test(value));
+  if (!isNumberLike) return null;
   const amount = Number(value);
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
