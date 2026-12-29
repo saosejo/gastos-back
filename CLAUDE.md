@@ -7,6 +7,7 @@ Load the `solid-principles` and `dry-principle` skills before any code work. The
 ```bash
 npm install
 node server.js      # port 5000 unless PORT is set; health check at /status
+npm run qa          # same server with the QA settings in .env.qa
 npm test            # Jest + supertest, no database needed
 ```
 
