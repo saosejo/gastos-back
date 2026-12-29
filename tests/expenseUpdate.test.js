@@ -7,6 +7,7 @@ const List = require('../models/list');
 const Expense = require('../models/expense');
 const { createApp } = require('../app');
 const { authHeaderFor, populatable, ids, aList } = require('./helpers');
+const { validAmounts, invalidAmounts, validDates, invalidDates } = require('./expenseCases');
 
 const app = createApp();
 
@@ -55,6 +56,12 @@ describe('PUT /api/list/expenses/:expenseId', () => {
       );
     });
 
+    it('accepts the request the frontend sends', async () => {
+      const res = await update({ category: { _id: '', name: 'Food', budget: 0 } });
+
+      expect(res.status).toBe(200);
+    });
+
     it('answers with the updated expense, category and creator populated', async () => {
       const res = await update();
 
@@ -98,31 +105,33 @@ describe('PUT /api/list/expenses/:expenseId', () => {
   });
 
   describe('amount', () => {
-    it.each([
-      [12.5, 12.5],
-      ['12.5', 12.5],
-      ['12abc', 12],
-      ['12,5', 12],
-      ['-3', -3],
-      [-3, -3],
-    ])('accepts %p as %p', async (amount, expected) => {
+    it.each(validAmounts)('accepts %p as %p', async (amount, expected) => {
       expect((await update({ amount })).status).toBe(200);
       expect(writtenData().amount).toBe(expected);
+    });
+
+    it.each(invalidAmounts.map((v) => [v]))('rejects %p', async (amount) => {
+      const res = await update({ amount });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ message: 'A valid amount is required' });
+      expectNothingWritten();
     });
   });
 
   describe('date', () => {
-    it('turns an impossible date into a later one', async () => {
-      await update({ date: '2026-02-30' });
-
-      expect(writtenData().date).toEqual(new Date('2026-03-02T12:00:00.000Z'));
+    it.each(validDates)('stores %p at noon UTC', async (date) => {
+      expect((await update({ date })).status).toBe(200);
+      expect(writtenData().date).toEqual(new Date(`${date}T12:00:00.000Z`));
     });
 
-    // The real model refuses the invalid date, so outside this mock the answer is 500.
-    it('passes an unreadable date on to the model', async () => {
-      await update({ date: 'soon' });
+    it.each(invalidDates.map((v) => [v]))('rejects %p', async (date) => {
+      const res = await update({ date });
 
-      expect(writtenData().date.getTime()).toBeNaN();
+      expect(res.status).toBe(400);
+      // `0` and `false` may be refused as a missing field instead.
+      if (date) expect(res.body.message).toMatch(/date/i);
+      expectNothingWritten();
     });
   });
 
