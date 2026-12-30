@@ -7,7 +7,8 @@ const captureKeySchema = new mongoose.Schema({
   // Unique: a user has at most one active key.
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
   // SHA-256 of the key. The key itself is never stored.
-  keyHash: { type: String, required: true },
+  // Indexed: every payment a phone sends is looked up by it.
+  keyHash: { type: String, required: true, index: true },
   createdAt: { type: Date, required: true },
   lastUsedAt: Date
 });
