@@ -2,6 +2,9 @@ const express = require('express');
 const cors = require('cors');
 const userRoutes = require('./routes/userRoutes');
 const listRoutes = require('./routes/listRoutes');
+const captureKeyRoutes = require('./routes/captureKeyRoutes');
+const captureRoutes = require('./routes/captureRoutes');
+const { bodyErrorHandler } = require('./service/bodyErrorHandler');
 
 const defaultOrigins = [
   'http://localhost:5173',                // for local dev
@@ -22,8 +25,6 @@ function createApp({
 } = {}) {
   const allowedOrigins = [...defaultOrigins, ...extraOrigins];
   const app = express();
-  app.use(express.json());
-
   app.use(cors({
     origin: function (origin, callback) {
       if (!origin || allowedOrigins.includes(origin)) {
@@ -36,8 +37,13 @@ function createApp({
     allowedHeaders: ['Content-Type', 'Authorization']
   }));
 
+  // Before the body parser: the capture key is checked before the body is read.
+  app.use('/api/captures', captureRoutes);
+  app.use(express.json());
+
   app.use('/api/users', userRoutes);
   app.use('/api/list', listRoutes);
+  app.use('/api/capture-key', captureKeyRoutes);
 
   app.get('/status', (req, res) => {
     const connected = isDbConnected();
@@ -47,6 +53,8 @@ function createApp({
       message: connected ? 'MongoDB connection successful' : 'MongoDB not connected',
     });
   });
+
+  app.use(bodyErrorHandler);
 
   return app;
 }
