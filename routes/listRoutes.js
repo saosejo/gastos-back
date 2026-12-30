@@ -9,7 +9,7 @@ const { authMiddleware, signToken }  = require('../service/authMiddleware');
 const { isListMember, requireListAccess } = require('../service/listAccess');
 const { removalMonth, addCategory, updateCategory, removeCategory } = require('../service/categories');
 const { deleteList } = require('../service/listDeletion');
-const { createExpense, updateExpense } = require('../service/expenses');
+const { createExpense, updateExpense, removeExpense, readDescription } = require('../service/expenses');
 const { signInWithGoogle, GoogleAuthError } = require('../service/googleAuth');
 
 const router = express.Router();
@@ -186,14 +186,7 @@ router.delete('/expenses/:expenseId', authMiddleware, async (req, res) => {
       return res.status(403).send({ message: 'Access denied' });
     }
 
-    // Remove the expense ID from the list's expenses array
-    await List.findByIdAndUpdate(
-      expense.listId._id,
-      { $pull: { expenses: expenseId } }
-    );
-
-    // Delete the expense
-    await Expense.findByIdAndDelete(expenseId);
+    await removeExpense(expense.listId._id, expenseId);
 
     res.status(200).send({ message: 'Expense deleted successfully' });
   } catch (error) {
@@ -210,7 +203,7 @@ router.put('/expenses/:expenseId', authMiddleware, async (req, res) => {
     const userId = req.user;
 
     // Validate input
-    if (!isNonEmptyString(description) || !amount || !category || !date) {
+    if (!readDescription(description) || !amount || !category || !date) {
       return res.status(400).send({ message: 'All fields are required' });
     }
 

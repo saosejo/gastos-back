@@ -93,6 +93,14 @@ describe('POST /api/list/expenses', () => {
       expect(newExpense().save.mock.invocationCallOrder[0]).toBeLessThan(list.save.mock.invocationCallOrder[0]);
     });
 
+    // Another request may have linked it while this one was saving.
+    it('does not list the expense twice', async () => {
+      useList({ expenses: ['old-expense', 'new-expense'] });
+
+      expect((await addExpense(ids.owner)).status).toBe(201);
+      expect(list.expenses).toEqual(['old-expense', 'new-expense']);
+    });
+
     it('takes the list from the access check and loads its categories', async () => {
       await addExpense(ids.owner);
 
@@ -111,6 +119,11 @@ describe('POST /api/list/expenses', () => {
       });
 
       expect(res.status).toBe(201);
+    });
+
+    // The non-empty description rule belongs to editing and to accepting a capture only.
+    it('still takes an expense without a description', async () => {
+      expect((await addExpense(ids.owner, { description: undefined })).status).toBe(201);
     });
 
     it('ignores the creator and category ID sent by the client', async () => {

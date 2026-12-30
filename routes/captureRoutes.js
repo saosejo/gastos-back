@@ -4,6 +4,9 @@ const express = require('express');
 const { findKeyOwner } = require('../service/captureKeys');
 const { parseCapture } = require('../service/captureInput');
 const { receiveCapture } = require('../service/captures');
+const { listPendingCaptures, acceptCapture, ignoreCapture } = require('../service/captureReview');
+const { authMiddleware } = require('../service/authMiddleware');
+const { requireListAccess } = require('../service/listAccess');
 const { safeHandler } = require('../service/safeHandler');
 
 const router = express.Router();
@@ -31,6 +34,25 @@ router.post('/', captureKeyAuth, express.json(), handle(async (req, res) => {
 
   const [status, body] = RESPONSES[await receiveCapture(req.user, fields)];
   res.status(status).json(body);
+}));
+
+// Reviewing needs a login token: a capture key can only send.
+router.get('/', authMiddleware, handle(async (req, res) => {
+  res.json(await listPendingCaptures(req.user));
+}));
+
+const chosenList = requireListAccess({ listIdFrom: (req) => req.body.listId });
+
+router.post('/:captureId/accept', authMiddleware, express.json(), chosenList, handle(async (req, res) => {
+  const result = await acceptCapture(req.user, req.params.captureId, req.list, req.body);
+  if (result.status) return res.status(result.status).json({ message: result.message });
+  res.status(201).json(result.expense);
+}));
+
+router.post('/:captureId/ignore', authMiddleware, handle(async (req, res) => {
+  const result = await ignoreCapture(req.user, req.params.captureId);
+  if (result.status) return res.status(result.status).json({ message: result.message });
+  res.json({ message: 'Capture ignored' });
 }));
 
 module.exports = router;
