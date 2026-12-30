@@ -80,7 +80,8 @@ async function createExpense(list, values, userId, { expenseId, Expense = models
   });
   await expense.save();
 
-  list.expenses.push(expense._id);
+  // Not `push`: another request may have linked this expense meanwhile.
+  list.expenses.addToSet(expense._id);
   await list.save();
 
   return { expense: await Expense.findById(expense._id).populate('category').populate('createdBy') };

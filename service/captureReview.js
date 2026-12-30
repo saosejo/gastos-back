@@ -101,14 +101,19 @@ async function withClaimedCapture(userId, captureId, deps, act) {
   }
 }
 
-/** Creates the expense under the reserved ID. A failure leaves nothing of it behind. */
-async function createReservedExpense(list, values, userId, expenseId, claimedAt, deps) {
+/**
+ * Creates the expense under the reserved ID. A failure removes what was written,
+ * but only for the request that reserved the ID, while its claim lasts.
+ */
+async function createReservedExpense(list, values, userId, { expenseId, reservedHere, claimedAt }, deps) {
   try {
     return await createExpense(list, values, userId, { expenseId, Expense: deps.Expense });
   } catch (error) {
-    // A duplicate key means another request stored it: it is not ours to remove.
-    // Nor is anything once the claim has expired and may have been taken over.
-    const ours = error.code !== DUPLICATE_KEY && Date.now() - claimedAt.getTime() < CLAIM_LIFETIME;
+    // An ID reserved earlier may belong to an expense that request is still storing.
+    // So may one behind a duplicate key, or after the claim could be taken over.
+    const ours = reservedHere
+      && error.code !== DUPLICATE_KEY
+      && Date.now() - claimedAt.getTime() < CLAIM_LIFETIME;
     if (ours) await removeExpense(list._id, expenseId, deps);
     throw error;
   }
@@ -138,7 +143,8 @@ async function acceptCapture(userId, captureId, list, body, deps = models) {
     const expenseId = await reserveExpenseId(capture, claim, deps);
     if (!expenseId) return handled;
 
-    const result = await createReservedExpense(list, values, userId, expenseId, claim.claimedAt, deps);
+    const reservation = { expenseId, reservedHere: !capture.expenseId, claimedAt: claim.claimedAt };
+    const result = await createReservedExpense(list, values, userId, reservation, deps);
     // Not limited to the claim: the expense exists, so the capture is accepted.
     if (result.expense) await markHandled({ _id: capture._id }, 'accepted', deps);
     return result;
