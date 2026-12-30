@@ -11,6 +11,7 @@ const List = require('../models/list');
 const Expense = require('../models/expense');
 const { createApp } = require('../app');
 const { authHeaderFor, mockConstructor, ids, aList } = require('./helpers');
+const { validAmounts, invalidAmounts, validDates, invalidDates } = require('./expenseCases');
 
 const app = createApp();
 
@@ -100,6 +101,18 @@ describe('POST /api/list/expenses', () => {
       expect(list.populate).toHaveBeenCalledWith('categories');
     });
 
+    it('accepts the request the frontend sends', async () => {
+      const res = await addExpense(ids.member, {
+        _id: '3f2b8c1e-0000-4000-8000-000000000000',
+        amount: 12.5,
+        category: { _id: '', name: 'Food', budget: 0 },
+        date: '2025-03-15',
+        createdBy: { _id: '', name: '', email: '' },
+      });
+
+      expect(res.status).toBe(201);
+    });
+
     it('ignores the creator and category ID sent by the client', async () => {
       await addExpense(ids.member, { createdBy: ids.stranger, category: { _id: 'other-category', name: 'Food' } });
 
@@ -108,17 +121,12 @@ describe('POST /api/list/expenses', () => {
   });
 
   describe('amount', () => {
-    it.each([
-      [12.5, 12.5],
-      ['12abc', 12],
-      [0, 0],
-      ['-3', -3],
-    ])('accepts %p as %p', async (amount, expected) => {
+    it.each(validAmounts)('accepts %p as %p', async (amount, expected) => {
       expect((await addExpense(ids.owner, { amount })).status).toBe(201);
       expect(savedData().amount).toBe(expected);
     });
 
-    it.each([['abc'], [''], [undefined], [null], ['Infinity'], [{ value: 5 }]])('rejects %p', async (amount) => {
+    it.each([...invalidAmounts, 0, '', null, undefined].map((v) => [v]))('rejects %p', async (amount) => {
       const res = await addExpense(ids.owner, { amount });
 
       expect(res.status).toBe(400);
@@ -128,7 +136,13 @@ describe('POST /api/list/expenses', () => {
   });
 
   describe('date', () => {
-    it.each([[undefined], ['']])('is the current time when the date is %p', async (date) => {
+    it.each(validDates)('stores %p at noon UTC', async (date) => {
+      expect((await addExpense(ids.owner, { date })).status).toBe(201);
+      expect(savedData().date).toEqual(new Date(`${date}T12:00:00.000Z`));
+    });
+
+    // The deployed frontend sends an empty date when the field is cleared.
+    it.each([[undefined], [null], ['']])('is the current time when the date is %p', async (date) => {
       const before = Date.now();
       await addExpense(ids.owner, { date });
       const after = Date.now();
@@ -137,15 +151,12 @@ describe('POST /api/list/expenses', () => {
       expect(savedData().date.getTime()).toBeLessThanOrEqual(after);
     });
 
-    it('does not replace an unreadable date with another one', async () => {
-      await addExpense(ids.owner, { date: 'soon' });
+    it.each(invalidDates.map((v) => [v]))('rejects %p', async (date) => {
+      const res = await addExpense(ids.owner, { date });
 
-      expect(savedData().date.getTime()).toBeNaN();
-    });
-
-    // Known bug: the model refuses the invalid date on save, so the real answer is 500.
-    test.failing('answers 400 for an unreadable date', async () => {
-      expect((await addExpense(ids.owner, { date: 'soon' })).status).toBe(400);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ message: expect.stringMatching(/date/i) });
+      expectNothingWritten();
     });
   });
 
@@ -188,8 +199,11 @@ describe('POST /api/list/expenses', () => {
       expectNothingWritten();
     });
 
-    it('checks access before looking at the body', async () => {
-      expect((await addExpense(ids.stranger, { amount: 'abc' })).status).toBe(403);
+    it.each([
+      ['amount', 'abc'],
+      ['date', 'soon'],
+    ])('checks access before looking at the %s', async (field, value) => {
+      expect((await addExpense(ids.stranger, { [field]: value })).status).toBe(403);
     });
 
     it.each([[undefined], ['not-an-id']])('answers 404 when the list ID is %p', async (listId) => {
