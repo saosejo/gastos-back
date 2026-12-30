@@ -4,10 +4,7 @@ const { createApp } = require('./app');
 
 let isConnected = false;
 
-mongoose.connect(process.env.MONGO_URI, {
-  useNewUrlParser: true,
-  useUnifiedTopology: true,
-})
+mongoose.connect(process.env.MONGO_URI)
 .then(() => {
   isConnected = true;
   console.log('✅ Successfully connected and pinged MongoDB');
