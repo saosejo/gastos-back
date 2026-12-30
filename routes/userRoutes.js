@@ -28,7 +28,6 @@ router.post('/login', async (req, res) => {
 
 router.post('/register', async (req, res) => {
   try {
-    console.log('Incoming register request body:', req.body);
     const { email, password } = req.body;
 
     // Check if the user already exists
@@ -41,11 +40,9 @@ router.post('/register', async (req, res) => {
       
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
-    console.log('Hashed password:', hashedPassword);
     const newUser = new User({ email, password: hashedPassword });
     // Create new user
     await newUser.save();
-    console.error('Success creating user:', newUser);
     res.status(201).json({ message: 'User created successfully', user: newUser });
   } catch (error) {
     console.error('Error creating user:', error);
