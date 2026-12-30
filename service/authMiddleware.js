@@ -5,7 +5,6 @@ const jwt = require('jsonwebtoken');
 
 // Middleware to verify token
 const authMiddleware = (req, res, next) => {
-  console.log(req.headers);
   const authHeader = req.header('Authorization');
   if (!authHeader) {
     return res.status(401).json({ message: 'No token, authorization denied' });
