@@ -23,16 +23,26 @@ const ids = {
   expense: '64b0000000000000000000e1',
 };
 
+/** An array with the `addToSet` of a Mongoose document array, hidden from comparisons. */
+const documentArray = (items) =>
+  Object.defineProperty([...items], 'addToSet', {
+    configurable: true,
+    writable: true,
+    value(item) {
+      if (!this.some((kept) => String(kept) === String(item))) this.push(item);
+    },
+  });
+
 /** A list as loaded by `List.findById`, with the methods the routes call. */
-const aList = (overrides = {}) => ({
+const aList = ({ expenses = [], ...overrides } = {}) => ({
   _id: ids.list,
+  expenses: documentArray(expenses),
   createdBy: ids.owner,
   sharedWith: [ids.member],
   categories: [],
-  expenses: [],
   populate: jest.fn().mockImplementation(function () { return Promise.resolve(this); }),
   save: jest.fn().mockResolvedValue(undefined),
   ...overrides,
 });
 
-module.exports = { authHeaderFor, populatable, mockConstructor, ids, aList };
+module.exports = { authHeaderFor, populatable, mockConstructor, ids, documentArray, aList };

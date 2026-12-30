@@ -577,6 +577,103 @@ describe('the claim on a capture', () => {
   });
 });
 
+describe('a request that was overtaken', () => {
+  const LIFETIME = 5 * 60 * 1000;
+
+  /** What a second request leaves once it has stored and listed the expense. */
+  const storedByAnother = (expenseId) => {
+    Expense.insert({
+      _id: expenseId, listId: listIds.own, amount: 12.5, description: 'Lunch',
+      category: categoryId, createdBy: ids.owner, date: NOW,
+    });
+    List.patch(listIds.own, { $addToSet: { expenses: expenseId } });
+  };
+
+  /** Runs `meanwhile` just before the expense is written, which then fails if `fails`. */
+  const beforeExpenseWrite = (meanwhile, { fails }) =>
+    Expense.failWhen((method) => {
+      if (method !== 'save') return false;
+      meanwhile();
+      return fails;
+    });
+
+  const expectKept = (expenseId) => {
+    expect(expenses().map((e) => String(e._id))).toEqual([expenseId]);
+    expect(expensesOfList()).toEqual([expenseId]);
+  };
+
+  it('keeps the expense of the request it took over from, when its own write fails', async () => {
+    // The first request reserved the ID; this one only reuses it.
+    const { _id } = seedCapture({ claimedAt: new Date(NOW.getTime() - LIFETIME), expenseId: UNKNOWN_ID });
+    beforeExpenseWrite(() => storedByAnother(UNKNOWN_ID), { fails: true });
+
+    expect((await accept(_id)).status).toBe(500);
+
+    expectKept(UNKNOWN_ID);
+  });
+
+  it('removes nothing when it fails after its claim has expired', async () => {
+    const { _id } = seedCapture();
+    let reserved;
+    beforeExpenseWrite(() => {
+      jest.setSystemTime(new Date(NOW.getTime() + LIFETIME));
+      reserved = String(captureById(_id).expenseId);
+      storedByAnother(reserved);
+    }, { fails: true });
+
+    expect((await accept(_id)).status).toBe(500);
+
+    expectKept(reserved);
+  });
+
+  it('keeps the expense that made its write a duplicate', async () => {
+    const { _id } = seedCapture();
+    let reserved;
+    beforeExpenseWrite(() => {
+      reserved = String(captureById(_id).expenseId);
+      storedByAnother(reserved);
+    }, { fails: false });
+
+    expect([409, 500]).toContain((await accept(_id)).status);
+
+    expectKept(reserved);
+  });
+
+  it('does not list the expense twice when another request linked it first', async () => {
+    const { _id } = seedCapture();
+    List.failWhen((method) => {
+      if (method === 'save') {
+        List.patch(listIds.own, { $addToSet: { expenses: String(captureById(_id).expenseId) } });
+      }
+      return false;
+    });
+
+    expect((await accept(_id)).status).toBe(201);
+
+    expectKept(String(expenses()[0]._id));
+  });
+
+  it.each([
+    ['accepted it', { status: 'accepted', handledAt: NOW, $unset: { claimedAt: 1, text: 1 } }],
+    ['still holds its claim', { claimedAt: new Date(NOW.getTime() + LIFETIME) }],
+  ])('does not ignore a capture when a newer request %s', async (_, takenOver) => {
+    const { _id } = seedCapture();
+    let left;
+    Capture.failWhen((method, args) => {
+      if (args.some((arg) => arg?.$set?.status === 'ignored')) {
+        Capture.patch(_id, takenOver);
+        left = captureById(_id);
+      }
+      return false;
+    });
+
+    const res = await ignore(_id);
+
+    expect(res.status).toBe(409);
+    expect(captureById(_id)).toEqual(left);
+  });
+});
+
 describe('a handled capture and a retry from the phone', () => {
   const payment = {
     amount: 12.5, merchant: 'Corner Shop', occurredAt: '2026-12-29T14:05:09-05:00',

@@ -3,7 +3,7 @@
 // checks what ended up stored, however it was written.
 const mongoose = require('mongoose');
 const { createFakeCaptureModel } = require('./fakeCaptureModel');
-const { ids } = require('./helpers');
+const { ids, documentArray } = require('./helpers');
 
 const categoryId = '64b0000000000000000000c1';
 const categories = { [categoryId]: { _id: categoryId, name: 'Food', budget: 100 } };
@@ -17,11 +17,28 @@ const plain = (value) => (value?._bsontype === 'ObjectId' ? String(value) : valu
 
 function createFakeListModel() {
   const hydrate = (record) => {
-    const expenses = [...(record.expenses ?? [])];
-    expenses.pull = (id) => {
-      const index = expenses.findIndex((item) => String(item) === String(id));
-      if (index >= 0) expenses.splice(index, 1);
+    // As Mongoose does, `save` sends the changes made to the array, not the array:
+    // what another request stored meanwhile stays, and a push can repeat it.
+    const changes = [];
+    const expenses = documentArray(record.expenses ?? []);
+    const change = (operator, id, local) => {
+      changes.push({ [operator]: { expenses: String(id) } });
+      local();
     };
+    Object.defineProperties(expenses, {
+      push: { value: (id) => change('$push', id, () => Array.prototype.push.call(expenses, id)) },
+      addToSet: {
+        value: (id) => change('$addToSet', id, () => {
+          if (!expenses.some((item) => String(item) === String(id))) Array.prototype.push.call(expenses, id);
+        }),
+      },
+      pull: {
+        value: (id) => change('$pull', id, () => {
+          const index = expenses.findIndex((item) => String(item) === String(id));
+          if (index >= 0) expenses.splice(index, 1);
+        }),
+      },
+    });
     const list = {
       ...record,
       expenses,
@@ -31,7 +48,7 @@ function createFakeListModel() {
         return list;
       },
       save: () => model.write('save', [record._id], () => {
-        model.patch(record._id, { expenses: [...list.expenses].map(String) });
+        changes.splice(0).forEach((update) => model.patch(record._id, update));
         return list;
       }),
     };

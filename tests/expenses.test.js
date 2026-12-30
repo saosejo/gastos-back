@@ -93,6 +93,14 @@ describe('POST /api/list/expenses', () => {
       expect(newExpense().save.mock.invocationCallOrder[0]).toBeLessThan(list.save.mock.invocationCallOrder[0]);
     });
 
+    // Another request may have linked it while this one was saving.
+    it('does not list the expense twice', async () => {
+      useList({ expenses: ['old-expense', 'new-expense'] });
+
+      expect((await addExpense(ids.owner)).status).toBe(201);
+      expect(list.expenses).toEqual(['old-expense', 'new-expense']);
+    });
+
     it('takes the list from the access check and loads its categories', async () => {
       await addExpense(ids.owner);
 
