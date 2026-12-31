@@ -1,19 +1,10 @@
 require('dotenv').config();
-const mongoose = require('mongoose');
 const { createApp } = require('./app');
+const { createDbConnection } = require('./service/dbConnection');
 
-let isConnected = false;
+const db = createDbConnection({ uri: process.env.MONGO_URI });
 
-mongoose.connect(process.env.MONGO_URI)
-.then(() => {
-  isConnected = true;
-  console.log('✅ Successfully connected and pinged MongoDB');
-})
-.catch((error) => {
-  console.error('❌ MongoDB connection error:', error);
-});
-
-const app = createApp({ isDbConnected: () => isConnected });
+const app = createApp({ connectDb: db.connect, isDbConnected: db.isConnected });
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
