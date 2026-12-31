@@ -353,10 +353,30 @@ describe('amount', () => {
     expect(doc.amount).toBe(expected);
   });
 
+  // A US dollar amount is read without converting it, so the text keeps what was sent.
+  it.each([
+    ['US$50.55', 50.55],
+    ['US$ 12,50', 12.5],
+    ['US$\u00a012.50', 12.5],
+    ['USD 12.50', 12.5],
+    ['12.50 USD', 12.5],
+  ])('reads %j as %d and keeps the raw value in the text', async (amount, expected) => {
+    const doc = await capture(payment({ amount, text: 'Apple Pay payment' }));
+
+    expect(doc.amount).toBe(expected);
+    expect(doc.text).toBe(`Apple Pay payment\nAmount: ${amount}`);
+  });
+
+  it('adds nothing to the text for a Canadian amount', async () => {
+    const doc = await capture(payment({ amount: 'CA$12.50', text: 'Apple Pay payment' }));
+
+    expect(doc.text).toBe('Apple Pay payment');
+  });
+
   it.each([
     'abc', '12abc', '1.2.3', '1,2,3', '$', '0', '0,00', '-5', '-$5.00', '$-5', 'Infinity', 0, -12.5,
     // Another currency is never taken as Canadian.
-    '12,50 €', '€\u00a012.50', '£0.99', '¥1200', 'USD 12.50', '12.50 USD', 'US$12.50', 'EUR 12',
+    '12,50 €', '€\u00a012.50', '£0.99', '¥1200', 'EUR 12',
     // 1234 or 1.234: not guessed.
     '1,234', '1.234',
   ])('stores %j as no amount and keeps the raw value in the text', async (amount) => {

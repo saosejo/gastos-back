@@ -36,8 +36,11 @@ function readValues(body) {
   return { values };
 }
 
-// Canadian dollars only: any other currency is left for the user to convert.
-const CURRENCY = String.raw`(?:CA\$|C\$|CAD|\$)`;
+// Canadian and US dollars. A US amount is not converted, so its raw value is also
+// kept in the text. Any other currency is left for the user to convert.
+const US_CURRENCY = String.raw`US\$|USD`;
+const CURRENCY = String.raw`(?:${US_CURRENCY}|CA\$|C\$|CAD|\$)`;
+const IN_US_DOLLARS = new RegExp(US_CURRENCY);
 // At most two decimals, and no thousands separators: "1,234" could be either.
 // Spaces are matched only beside a marker, so no two parts can take the same ones:
 // a pattern where they can takes far too long on a long run of spaces.
@@ -90,7 +93,7 @@ function parseTime(value) {
 }
 
 /**
- * The text with the unreadable amount added, still within its limit. Room is made
+ * The text with the raw amount added, still within its limit. Room is made
  * by shortening the sender's text; the amount is cut only if it cannot fit alone.
  */
 function withRawAmount(text = '', amount) {
@@ -118,14 +121,14 @@ function parseCapture(body) {
   const { amount: rawAmount, occurredAt: rawTime, text, ...fields } = values;
   const amount = rawAmount === undefined ? null : parseAmount(rawAmount);
   const { toTheSecond, ...time } = parseTime(rawTime);
-  const unreadable = rawAmount !== undefined && amount === null;
+  const keepsRawAmount = rawAmount !== undefined && (amount === null || IN_US_DOLLARS.test(rawAmount));
 
   return {
     fields: {
       ...fields,
       ...time,
       amount,
-      text: unreadable ? withRawAmount(text, rawAmount) : text,
+      text: keepsRawAmount ? withRawAmount(text, rawAmount) : text,
       ...(toTheSecond && { payloadHash: hashPayload(values) }),
     },
   };
