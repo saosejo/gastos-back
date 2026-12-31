@@ -17,10 +17,12 @@ const parseOrigins = (value = '') =>
 
 /**
  * Builds the Express app without connecting to the database or listening,
- * so tests can use it. `isDbConnected` reports the database state for /status.
+ * so tests can use it. `connectDb` is awaited before any request that needs the
+ * database, and `isDbConnected` reports the database state for /status.
  */
 function createApp({
   isDbConnected = () => false,
+  connectDb = async () => {},
   extraOrigins = parseOrigins(process.env.ALLOWED_ORIGINS),
 } = {}) {
   const allowedOrigins = [...defaultOrigins, ...extraOrigins];
@@ -37,6 +39,16 @@ function createApp({
     allowedHeaders: ['Content-Type', 'Authorization']
   }));
 
+  // After CORS, so preflights skip it and the 503 is readable by the browser.
+  app.use('/api', async (req, res, next) => {
+    try {
+      await connectDb();
+      next();
+    } catch {
+      res.status(503).json({ message: 'Database unavailable' });
+    }
+  });
+
   // Before the body parser: the capture key is checked before the body is read.
   app.use('/api/captures', captureRoutes);
   app.use(express.json());
@@ -45,7 +57,9 @@ function createApp({
   app.use('/api/list', listRoutes);
   app.use('/api/capture-key', captureKeyRoutes);
 
-  app.get('/status', (req, res) => {
+  app.get('/status', async (req, res) => {
+    // A failure is logged by the connection and reported below.
+    await connectDb().catch(() => {});
     const connected = isDbConnected();
     res.json({
       status: connected ? 'ok' : 'error',
